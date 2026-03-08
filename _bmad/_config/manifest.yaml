@@ -1,0 +1,16 @@
+installation:
+  version: 6.0.4
+  installDate: 2026-03-08T14:53:14.070Z
+  lastUpdated: 2026-03-08T14:53:14.070Z
+modules:
+  - name: core
+    version: 6.0.4
+    installDate: 2026-03-08T14:53:14.070Z
+    lastUpdated: 2026-03-08T14:53:14.070Z
+    source: built-in
+    npmPackage: null
+    repoUrl: null
+ides:
+  - codex
+  - antigravity
+  - opencode
