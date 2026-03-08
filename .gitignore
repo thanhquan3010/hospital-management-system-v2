@@ -1,0 +1,15 @@
+/.idea/
+/.vscode/
+/.DS_Store
+Thumbs.db
+
+/backend/target/
+/frontend/dist/
+/frontend/coverage/
+/frontend/node_modules/
+
+*.log
+.env
+.env.*
+!.env.example
+
