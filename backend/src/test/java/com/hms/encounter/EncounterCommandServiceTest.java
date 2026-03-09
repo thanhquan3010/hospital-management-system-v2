@@ -3,6 +3,7 @@ package com.hms.encounter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -198,8 +199,8 @@ class EncounterCommandServiceTest {
     }
 
     @Test
-    void acceptHandoffResumesTreatmentForReceivingClinician() {
-        setServiceClock("2026-03-09T00:55:00Z");
+    void acceptHandoffAcceptsPendingHandoffExactlyAtTimeout() {
+        setServiceClock("2026-03-09T00:20:00Z");
         UUID encounterId = UUID.randomUUID();
         UUID handoffId = UUID.randomUUID();
         when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
@@ -232,11 +233,11 @@ class EncounterCommandServiceTest {
         assertThat(result.transitionType()).isEqualTo(TransitionType.ACCEPT_HANDOFF.name());
         assertThat(result.toState()).isEqualTo(EncounterState.TREATMENT_IN_PROGRESS.name());
         assertThat(result.encounterVersion()).isEqualTo(8L);
-        assertThat(savedHandoff.getAcceptedAt()).isEqualTo(Instant.parse("2026-03-09T00:55:00Z"));
+        assertThat(savedHandoff.getAcceptedAt()).isEqualTo(Instant.parse("2026-03-09T00:20:00Z"));
         assertThat(eventCaptor.getAllValues()).extracting(DomainEvent::eventType)
                 .containsExactly("HandoffAccepted", "EncounterTreatmentResumed");
-        assertThat(acceptedEvent.payload()).containsEntry("acceptedAt", "2026-03-09T00:55:00Z");
-        assertThat(resumedEvent.payload()).containsEntry("resumedAt", "2026-03-09T00:55:00Z");
+        assertThat(acceptedEvent.payload()).containsEntry("acceptedAt", "2026-03-09T00:20:00Z");
+        assertThat(resumedEvent.payload()).containsEntry("resumedAt", "2026-03-09T00:20:00Z");
     }
 
     @Test
@@ -261,6 +262,35 @@ class EncounterCommandServiceTest {
                 "corr-5"
         )).isInstanceOf(ApiException.class)
                 .hasMessageContaining("designated receiving clinician");
+    }
+
+    @Test
+    void acceptHandoffRejectsExpiredPendingHandoffBeforeAnySideEffects() {
+        setServiceClock("2026-03-09T00:20:01Z");
+        UUID encounterId = UUID.randomUUID();
+        UUID handoffId = UUID.randomUUID();
+        when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
+                encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
+        ));
+        when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2")));
+
+        assertThatThrownBy(() -> service.acceptHandoff(
+                encounterId,
+                handoffId,
+                new AcceptHandoffRequest(
+                        7L,
+                        Instant.parse("2030-03-09T00:20:00Z"),
+                        "Accepted for ward follow-up",
+                        new ActorContext("usr-nurse-2", StaffRole.NURSE, "dep-ward")
+                ),
+                "corr-5b"
+        )).isInstanceOf(ApiException.class)
+                .hasMessageContaining("expired");
+
+        verify(encounterRepository, never()).save(any());
+        verify(handoffRepository, never()).save(any());
+        verify(domainEventPublisher, never()).publish(any());
     }
 
     @Test

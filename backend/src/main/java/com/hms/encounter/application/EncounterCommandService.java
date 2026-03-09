@@ -255,10 +255,17 @@ public class EncounterCommandService {
         if (!HandoffStatus.PENDING.name().equals(handoff.getStatus())) {
             throw new ApiException(HttpStatus.CONFLICT, "HANDOFF_NOT_PENDING", "Only pending handoffs can be accepted.");
         }
+        Instant acceptedAt = clock.instant();
+        if (handoff.getTimeoutAt() != null && acceptedAt.isAfter(handoff.getTimeoutAt())) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "HANDOFF_EXPIRED",
+                    "Pending handoff expired and can no longer be accepted."
+            );
+        }
         requireMatchingReceivingActor(handoff, request.actorContext());
 
         String fromState = encounter.getState();
-        Instant acceptedAt = clock.instant();
         encounter.acceptHandoff(
                 request.actorContext().departmentId(),
                 request.actorContext().actorId(),
