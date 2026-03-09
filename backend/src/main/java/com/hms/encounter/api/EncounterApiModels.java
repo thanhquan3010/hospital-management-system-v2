@@ -122,11 +122,15 @@ public final class EncounterApiModels {
             String targetDepartmentId,
             String urgency,
             String clinicalSummary,
+            List<String> openOrderIds,
+            List<String> pendingTaskIds,
+            List<String> blockers,
             String status,
             Instant requestedAt,
             Instant timeoutAt,
             Instant acceptedAt,
-            String acceptedBy
+            String acceptedBy,
+            String acceptComment
     ) {
     }
 

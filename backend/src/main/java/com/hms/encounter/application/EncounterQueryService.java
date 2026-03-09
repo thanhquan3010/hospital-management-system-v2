@@ -92,7 +92,8 @@ public class EncounterQueryService {
                        department_id, responsible_user_id, responsible_role, reason, encounter_version,
                        opened_at, updated_at, handoff_id, handoff_target_role, handoff_target_user_id,
                        handoff_target_department_id, handoff_urgency, handoff_status, handoff_clinical_summary, handoff_requested_at,
-                       handoff_timeout_at, handoff_accepted_at, handoff_accepted_by,
+                       handoff_open_order_ids, handoff_pending_task_ids, handoff_blockers,
+                       handoff_timeout_at, handoff_accepted_at, handoff_accepted_by, handoff_accept_comment,
                        discharge_note_completed, follow_up_instructions_present, prescription_reviewed,
                        lab_results_reviewed, patient_identity_verified, ready_at, closed_at,
                        closure_summary, final_disposition
@@ -121,11 +122,15 @@ public class EncounterQueryService {
                                 rs.getString("handoff_target_department_id"),
                                 rs.getString("handoff_urgency"),
                                 rs.getString("handoff_clinical_summary"),
+                                parseList(rs.getString("handoff_open_order_ids")),
+                                parseList(rs.getString("handoff_pending_task_ids")),
+                                parseList(rs.getString("handoff_blockers")),
                                 rs.getString("handoff_status"),
                                 toInstant(rs.getTimestamp("handoff_requested_at")),
                                 toInstant(rs.getTimestamp("handoff_timeout_at")),
                                 toInstant(rs.getTimestamp("handoff_accepted_at")),
-                                rs.getString("handoff_accepted_by")
+                                rs.getString("handoff_accepted_by"),
+                                rs.getString("handoff_accept_comment")
                         ),
                         new EncounterDischarge(
                                 rs.getBoolean("discharge_note_completed"),
@@ -219,11 +224,15 @@ public class EncounterQueryService {
             String targetDepartmentId,
             String urgency,
             String clinicalSummary,
+            List<String> openOrderIds,
+            List<String> pendingTaskIds,
+            List<String> blockers,
             String status,
             java.time.Instant requestedAt,
             java.time.Instant timeoutAt,
             java.time.Instant acceptedAt,
-            String acceptedBy
+            String acceptedBy,
+            String acceptComment
     ) {
         if (handoffId == null || targetRole == null || urgency == null || clinicalSummary == null || status == null || requestedAt == null) {
             return null;
@@ -236,11 +245,24 @@ public class EncounterQueryService {
                 targetDepartmentId,
                 urgency,
                 clinicalSummary,
+                openOrderIds,
+                pendingTaskIds,
+                blockers,
                 status,
                 requestedAt,
                 timeoutAt,
                 acceptedAt,
-                acceptedBy
+                acceptedBy,
+                acceptComment
         );
+    }
+
+    private List<String> parseList(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(value.split("\\|\\|"))
+                .filter(entry -> !entry.isBlank())
+                .toList();
     }
 }

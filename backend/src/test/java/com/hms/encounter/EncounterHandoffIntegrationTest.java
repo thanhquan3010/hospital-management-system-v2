@@ -105,7 +105,7 @@ class EncounterHandoffIntegrationTest {
                   "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
                   "openOrderIds": ["ord-1"],
                   "pendingTaskIds": ["tsk-1"],
-                  "blockers": [],
+                  "blockers": ["awaiting bed assignment"],
                   "requestedAt": "2030-03-09T00:15:00Z",
                   "actorContext": {
                     "actorId": "usr-doc-1",
@@ -190,6 +190,9 @@ class EncounterHandoffIntegrationTest {
                 .andExpect(jsonPath("$.handoff.targetRole").value("NURSE"))
                 .andExpect(jsonPath("$.handoff.targetUserId").value("usr-nurse-2"))
                 .andExpect(jsonPath("$.handoff.status").value("PENDING"))
+                .andExpect(jsonPath("$.handoff.openOrderIds[0]").value("ord-1"))
+                .andExpect(jsonPath("$.handoff.pendingTaskIds[0]").value("tsk-1"))
+                .andExpect(jsonPath("$.handoff.blockers[0]").value("awaiting bed assignment"))
                 .andExpect(jsonPath("$.handoff.requestedAt").value("2026-03-09T01:00:00Z"))
                 .andExpect(jsonPath("$.handoff.timeoutAt").value("2026-03-09T01:05:00Z"))
                 .andExpect(jsonPath("$.tasks[0].type").value("HANDOFF_ACCEPTANCE"));
@@ -259,6 +262,10 @@ class EncounterHandoffIntegrationTest {
                 .andExpect(jsonPath("$.departmentId").value("dep-ward"))
                 .andExpect(jsonPath("$.responsibleUserId").value("usr-nurse-2"))
                 .andExpect(jsonPath("$.handoff.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.handoff.openOrderIds[0]").value("ord-1"))
+                .andExpect(jsonPath("$.handoff.pendingTaskIds[0]").value("tsk-1"))
+                .andExpect(jsonPath("$.handoff.blockers[0]").value("awaiting bed assignment"))
+                .andExpect(jsonPath("$.handoff.acceptComment").value("Accepted for ward follow-up"))
                 .andExpect(jsonPath("$.handoff.acceptedAt").value("2026-03-09T01:00:00Z"))
                 .andExpect(jsonPath("$.tasks").isEmpty());
     }
@@ -275,7 +282,7 @@ class EncounterHandoffIntegrationTest {
                   "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
                   "openOrderIds": ["ord-1"],
                   "pendingTaskIds": ["tsk-1"],
-                  "blockers": [],
+                  "blockers": ["awaiting bed assignment"],
                   "requestedAt": "2030-03-09T00:15:00Z",
                   "actorContext": {
                     "actorId": "usr-doc-1",
@@ -338,7 +345,7 @@ class EncounterHandoffIntegrationTest {
                   "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
                   "openOrderIds": ["ord-1"],
                   "pendingTaskIds": ["tsk-1"],
-                  "blockers": [],
+                  "blockers": ["awaiting bed assignment"],
                   "requestedAt": "2030-03-09T00:15:00Z",
                   "actorContext": {
                     "actorId": "usr-doc-1",
@@ -382,7 +389,7 @@ class EncounterHandoffIntegrationTest {
                   "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
                   "openOrderIds": ["ord-1"],
                   "pendingTaskIds": ["tsk-1"],
-                  "blockers": [],
+                  "blockers": ["awaiting bed assignment"],
                   "requestedAt": "2030-03-09T00:15:00Z",
                   "actorContext": {
                     "actorId": "usr-doc-1",
