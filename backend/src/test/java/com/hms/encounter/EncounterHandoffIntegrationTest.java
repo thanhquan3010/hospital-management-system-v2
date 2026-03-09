@@ -1,0 +1,480 @@
+package com.hms.encounter;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import com.hms.encounter.domain.EncounterArchetype;
+import com.hms.encounter.domain.EncounterEntity;
+import com.hms.encounter.domain.EncounterState;
+import com.hms.encounter.domain.TransitionType;
+import com.hms.encounter.infrastructure.EncounterRepository;
+import com.hms.patientidentity.domain.PatientEntity;
+import com.hms.patientidentity.infrastructure.PatientRepository;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class EncounterHandoffIntegrationTest {
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private PatientRepository patientRepository;
+    @Autowired
+    private EncounterRepository encounterRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private UUID encounterId;
+
+    @BeforeEach
+    void setUp() {
+        jdbcTemplate.update("delete from idempotency_records");
+        jdbcTemplate.update("delete from tasks");
+        jdbcTemplate.update("delete from handoffs");
+        jdbcTemplate.update("delete from outbox_events");
+        jdbcTemplate.update("delete from audit_event_ledger");
+        jdbcTemplate.update("delete from encounter_detail_snapshot");
+        jdbcTemplate.update("delete from encounter_worklist");
+        encounterRepository.deleteAll();
+        patientRepository.deleteAll();
+
+        UUID patientId = UUID.randomUUID();
+        patientRepository.save(new PatientEntity(
+                patientId,
+                "HN-200",
+                "PID-200",
+                "Tran Van B",
+                "tran van b",
+                java.time.LocalDate.of(1988, 5, 5),
+                "MALE",
+                Instant.parse("2026-03-09T00:00:00Z"),
+                Instant.parse("2026-03-09T00:00:00Z")
+        ));
+
+        encounterId = UUID.randomUUID();
+        encounterRepository.save(new EncounterEntity(
+                encounterId,
+                patientId,
+                EncounterArchetype.EMERGENCY_VISIT.name(),
+                EncounterState.TREATMENT_IN_PROGRESS.name(),
+                "ER intake",
+                "dep-er",
+                "usr-doc-1",
+                "DOCTOR",
+                TransitionType.START_TREATMENT.name(),
+                6,
+                Instant.parse("2026-03-09T00:00:00Z"),
+                Instant.parse("2026-03-09T00:10:00Z"),
+                null,
+                null,
+                null,
+                null
+        ));
+    }
+
+    @Test
+    void handoffRequestAndAcceptAreIdempotentAndProjectionBacked() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "targetUserId": "usr-nurse-2",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1"],
+                  "pendingTaskIds": ["tsk-1"],
+                  "blockers": [],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-1")
+                        .header("Idempotency-Key", "idem-handoff-1")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Correlation-Id", "corr-handoff-1"))
+                .andExpect(jsonPath("$.transitionType").value("REQUEST_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-1")
+                        .header("Idempotency-Key", "idem-handoff-1")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("REQUEST_HANDOFF"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        Integer handoffEvents = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from audit_event_ledger
+                where encounter_id = ?
+                  and event_type = 'HandoffPending'
+                """,
+                Integer.class,
+                encounterId.toString()
+        );
+        assertThat(handoffEvents).isEqualTo(1);
+
+        UUID handoffId = jdbcTemplate.queryForObject(
+                "select handoff_id from handoffs where encounter_id = ?",
+                UUID.class,
+                encounterId
+        );
+        Integer handoffTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'HANDOFF_ACCEPTANCE'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(handoffTasks).isEqualTo(1);
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-er")
+                        .param("actorId", "usr-doc-1")
+                        .param("role", "DOCTOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.items[0].handoffTargetUserId").value("usr-nurse-2"));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-ward")
+                        .param("actorId", "usr-nurse-2")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"));
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.departmentId").value("dep-er"))
+                .andExpect(jsonPath("$.handoff.handoffId").value(handoffId.toString()))
+                .andExpect(jsonPath("$.handoff.targetRole").value("NURSE"))
+                .andExpect(jsonPath("$.handoff.targetUserId").value("usr-nurse-2"))
+                .andExpect(jsonPath("$.handoff.status").value("PENDING"))
+                .andExpect(jsonPath("$.handoff.requestedAt").value("2026-03-09T01:00:00Z"))
+                .andExpect(jsonPath("$.handoff.timeoutAt").value("2026-03-09T01:05:00Z"))
+                .andExpect(jsonPath("$.tasks[0].type").value("HANDOFF_ACCEPTANCE"));
+
+        String acceptBody = """
+                {
+                  "expectedVersion": 7,
+                  "acceptedAt": "2031-03-09T00:20:00Z",
+                  "comment": "Accepted for ward follow-up",
+                  "actorContext": {
+                    "actorId": "usr-nurse-2",
+                    "role": "NURSE",
+                    "departmentId": "dep-ward"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-2")
+                        .header("Idempotency-Key", "idem-handoff-2")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("ACCEPT_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("TREATMENT_IN_PROGRESS"))
+                .andExpect(jsonPath("$.encounterVersion").value(8));
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-2")
+                        .header("Idempotency-Key", "idem-handoff-2")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("ACCEPT_HANDOFF"))
+                .andExpect(jsonPath("$.encounterVersion").value(8));
+
+        Integer acceptedEvents = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from audit_event_ledger
+                where encounter_id = ?
+                  and event_type = 'HandoffAccepted'
+                """,
+                Integer.class,
+                encounterId.toString()
+        );
+        assertThat(acceptedEvents).isEqualTo(1);
+
+        Integer openHandoffTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'HANDOFF_ACCEPTANCE'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(openHandoffTasks).isEqualTo(0);
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("TREATMENT_IN_PROGRESS"))
+                .andExpect(jsonPath("$.departmentId").value("dep-ward"))
+                .andExpect(jsonPath("$.responsibleUserId").value("usr-nurse-2"))
+                .andExpect(jsonPath("$.handoff.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.handoff.acceptedAt").value("2026-03-09T01:00:00Z"))
+                .andExpect(jsonPath("$.tasks").isEmpty());
+    }
+
+    @Test
+    void dischargeReadyAndCloseCoverBlockedThenSuccessfulTailFlow() throws Exception {
+        UUID blockerTaskId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into tasks (
+                    id, encounter_id, handoff_id, type, status, priority, assignee_role, assignee_user_id,
+                    title, description, gate_ids, blocking_codes, dedupe_key, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                blockerTaskId,
+                encounterId,
+                null,
+                "DISCHARGE_BLOCKER_RESOLUTION",
+                "OPEN",
+                "HIGH",
+                "DOCTOR",
+                "usr-doc-1",
+                "Resolve discharge blockers",
+                "Existing blocking task",
+                "GATE-NO-BLOCKING-TASKS",
+                "OPEN_BLOCKING_TASKS",
+                "manual-blocker",
+                Instant.parse("2026-03-09T00:12:00Z"),
+                Instant.parse("2026-03-09T00:12:00Z")
+        );
+
+        String dischargeBody = """
+                {
+                  "expectedVersion": 6,
+                  "dischargeNoteCompleted": true,
+                  "followUpInstructionsPresent": true,
+                  "prescriptionReviewed": true,
+                  "labResultsReviewed": true,
+                  "patientIdentityVerified": true,
+                  "reason": "all discharge criteria met",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/discharge-ready", encounterId)
+                        .contentType("application/json")
+                        .content(dischargeBody)
+                        .header("X-Correlation-Id", "corr-discharge-1")
+                        .header("Idempotency-Key", "idem-discharge-1")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("MARK_READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.outcome").value("BLOCKED"))
+                .andExpect(jsonPath("$.gateIds[0]").value("GATE-NO-BLOCKING-TASKS"))
+                .andExpect(jsonPath("$.encounterVersion").value(6));
+
+        Integer blockedEvents = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from audit_event_ledger
+                where encounter_id = ?
+                  and event_type = 'DischargeBlocked'
+                """,
+                Integer.class,
+                encounterId.toString()
+        );
+        assertThat(blockedEvents).isEqualTo(1);
+
+        Integer dischargeTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'DISCHARGE_BLOCKER_RESOLUTION'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(dischargeTasks).isEqualTo(2);
+
+        jdbcTemplate.update("delete from tasks where encounter_id = ?", encounterId);
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/discharge-ready", encounterId)
+                        .contentType("application/json")
+                        .content(dischargeBody)
+                        .header("X-Correlation-Id", "corr-discharge-2")
+                        .header("Idempotency-Key", "idem-discharge-2")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("MARK_READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.outcome").value("APPLIED"))
+                .andExpect(jsonPath("$.toState").value("READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/discharge-ready", encounterId)
+                        .contentType("application/json")
+                        .content(dischargeBody)
+                        .header("X-Correlation-Id", "corr-discharge-2")
+                        .header("Idempotency-Key", "idem-discharge-2")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.discharge.readyAt").exists())
+                .andExpect(jsonPath("$.tasks").isEmpty());
+
+        String closeBody = """
+                {
+                  "expectedVersion": 7,
+                  "closureSummary": "Discharged home after stable review.",
+                  "finalDisposition": "HOME",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/close", encounterId)
+                        .contentType("application/json")
+                        .content(closeBody)
+                        .header("X-Correlation-Id", "corr-close-1")
+                        .header("Idempotency-Key", "idem-close-1")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("CLOSE_ENCOUNTER"))
+                .andExpect(jsonPath("$.toState").value("CLOSED"))
+                .andExpect(jsonPath("$.encounterVersion").value(8));
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/close", encounterId)
+                        .contentType("application/json")
+                        .content(closeBody)
+                        .header("X-Correlation-Id", "corr-close-1")
+                        .header("Idempotency-Key", "idem-close-1")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.encounterVersion").value(8));
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CLOSED"))
+                .andExpect(jsonPath("$.discharge.finalDisposition").value("HOME"))
+                .andExpect(jsonPath("$.discharge.closureSummary").value("Discharged home after stable review."));
+    }
+
+    @Test
+    void foreignDoctorCannotMarkEncounterReadyForDischarge() throws Exception {
+        String dischargeBody = """
+                {
+                  "expectedVersion": 6,
+                  "dischargeNoteCompleted": true,
+                  "followUpInstructionsPresent": true,
+                  "prescriptionReviewed": true,
+                  "labResultsReviewed": true,
+                  "patientIdentityVerified": true,
+                  "reason": "all discharge criteria met",
+                  "actorContext": {
+                    "actorId": "usr-doc-9",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/discharge-ready", encounterId)
+                        .contentType("application/json")
+                        .content(dischargeBody)
+                        .header("X-Correlation-Id", "corr-discharge-foreign")
+                        .header("Idempotency-Key", "idem-discharge-foreign")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void foreignDoctorCannotCloseReadyForDischargeEncounter() throws Exception {
+        EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
+        encounter.markReadyForDischarge(true, true, true, true, true, Instant.parse("2026-03-09T00:20:00Z"));
+        encounterRepository.save(encounter);
+
+        String closeBody = """
+                {
+                  "expectedVersion": 7,
+                  "closureSummary": "Discharged home after stable review.",
+                  "finalDisposition": "HOME",
+                  "actorContext": {
+                    "actorId": "usr-doc-9",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/close", encounterId)
+                        .contentType("application/json")
+                        .content(closeBody)
+                        .header("X-Correlation-Id", "corr-close-foreign")
+                        .header("Idempotency-Key", "idem-close-foreign")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isForbidden());
+    }
+
+    @TestConfiguration
+    static class FixedClockConfiguration {
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(Instant.parse("2026-03-09T01:00:00Z"), ZoneOffset.UTC);
+        }
+    }
+}

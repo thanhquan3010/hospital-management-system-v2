@@ -52,6 +52,45 @@ public class EncounterEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "handoff_summary")
+    private String handoffSummary;
+
+    @Column(name = "handoff_target_department_id")
+    private String handoffTargetDepartmentId;
+
+    @Column(name = "handoff_target_role")
+    private String handoffTargetRole;
+
+    @Column(name = "handoff_requested_at")
+    private Instant handoffRequestedAt;
+
+    @Column(name = "discharge_note_completed", nullable = false)
+    private boolean dischargeNoteCompleted;
+
+    @Column(name = "follow_up_instructions_present", nullable = false)
+    private boolean followUpInstructionsPresent;
+
+    @Column(name = "prescription_reviewed", nullable = false)
+    private boolean prescriptionReviewed;
+
+    @Column(name = "lab_results_reviewed", nullable = false)
+    private boolean labResultsReviewed;
+
+    @Column(name = "patient_identity_verified", nullable = false)
+    private boolean patientIdentityVerified;
+
+    @Column(name = "ready_at")
+    private Instant readyAt;
+
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
+    @Column(name = "closure_summary")
+    private String closureSummary;
+
+    @Column(name = "final_disposition")
+    private String finalDisposition;
+
     protected EncounterEntity() {
     }
 
@@ -67,7 +106,67 @@ public class EncounterEntity {
             String lastTransition,
             long businessVersion,
             Instant openedAt,
-            Instant updatedAt
+            Instant updatedAt,
+            String handoffSummary,
+            String handoffTargetDepartmentId,
+            String handoffTargetRole,
+            Instant handoffRequestedAt
+    ) {
+        this(
+                id,
+                patientId,
+                archetype,
+                state,
+                reason,
+                departmentId,
+                responsibleUserId,
+                responsibleRole,
+                lastTransition,
+                businessVersion,
+                openedAt,
+                updatedAt,
+                handoffSummary,
+                handoffTargetDepartmentId,
+                handoffTargetRole,
+                handoffRequestedAt,
+                false,
+                false,
+                false,
+                false,
+                false,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    public EncounterEntity(
+            UUID id,
+            UUID patientId,
+            String archetype,
+            String state,
+            String reason,
+            String departmentId,
+            String responsibleUserId,
+            String responsibleRole,
+            String lastTransition,
+            long businessVersion,
+            Instant openedAt,
+            Instant updatedAt,
+            String handoffSummary,
+            String handoffTargetDepartmentId,
+            String handoffTargetRole,
+            Instant handoffRequestedAt,
+            boolean dischargeNoteCompleted,
+            boolean followUpInstructionsPresent,
+            boolean prescriptionReviewed,
+            boolean labResultsReviewed,
+            boolean patientIdentityVerified,
+            Instant readyAt,
+            Instant closedAt,
+            String closureSummary,
+            String finalDisposition
     ) {
         this.id = id;
         this.patientId = patientId;
@@ -81,6 +180,19 @@ public class EncounterEntity {
         this.businessVersion = businessVersion;
         this.openedAt = openedAt;
         this.updatedAt = updatedAt;
+        this.handoffSummary = handoffSummary;
+        this.handoffTargetDepartmentId = handoffTargetDepartmentId;
+        this.handoffTargetRole = handoffTargetRole;
+        this.handoffRequestedAt = handoffRequestedAt;
+        this.dischargeNoteCompleted = dischargeNoteCompleted;
+        this.followUpInstructionsPresent = followUpInstructionsPresent;
+        this.prescriptionReviewed = prescriptionReviewed;
+        this.labResultsReviewed = labResultsReviewed;
+        this.patientIdentityVerified = patientIdentityVerified;
+        this.readyAt = readyAt;
+        this.closedAt = closedAt;
+        this.closureSummary = closureSummary;
+        this.finalDisposition = finalDisposition;
     }
 
     public UUID getId() {
@@ -131,6 +243,58 @@ public class EncounterEntity {
         return updatedAt;
     }
 
+    public String getHandoffSummary() {
+        return handoffSummary;
+    }
+
+    public String getHandoffTargetDepartmentId() {
+        return handoffTargetDepartmentId;
+    }
+
+    public String getHandoffTargetRole() {
+        return handoffTargetRole;
+    }
+
+    public Instant getHandoffRequestedAt() {
+        return handoffRequestedAt;
+    }
+
+    public boolean isDischargeNoteCompleted() {
+        return dischargeNoteCompleted;
+    }
+
+    public boolean isFollowUpInstructionsPresent() {
+        return followUpInstructionsPresent;
+    }
+
+    public boolean isPrescriptionReviewed() {
+        return prescriptionReviewed;
+    }
+
+    public boolean isLabResultsReviewed() {
+        return labResultsReviewed;
+    }
+
+    public boolean isPatientIdentityVerified() {
+        return patientIdentityVerified;
+    }
+
+    public Instant getReadyAt() {
+        return readyAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    public String getClosureSummary() {
+        return closureSummary;
+    }
+
+    public String getFinalDisposition() {
+        return finalDisposition;
+    }
+
     public void transitionTo(EncounterState nextState, TransitionType transitionType, String responsibleUserId, String responsibleRole, Instant now) {
         this.state = nextState.name();
         this.lastTransition = transitionType.name();
@@ -138,5 +302,56 @@ public class EncounterEntity {
         this.responsibleRole = responsibleRole;
         this.businessVersion += 1;
         this.updatedAt = now;
+    }
+
+    public void requestHandoff(String summary, String targetDepartmentId, String targetRole, Instant now) {
+        this.state = EncounterState.HANDOFF_PENDING.name();
+        this.lastTransition = TransitionType.REQUEST_HANDOFF.name();
+        this.businessVersion += 1;
+        this.updatedAt = now;
+        this.handoffSummary = summary;
+        this.handoffTargetDepartmentId = targetDepartmentId;
+        this.handoffTargetRole = targetRole;
+        this.handoffRequestedAt = now;
+    }
+
+    public void acceptHandoff(String departmentId, String responsibleUserId, String responsibleRole, Instant now) {
+        this.state = EncounterState.TREATMENT_IN_PROGRESS.name();
+        this.departmentId = departmentId;
+        this.responsibleUserId = responsibleUserId;
+        this.responsibleRole = responsibleRole;
+        this.lastTransition = TransitionType.ACCEPT_HANDOFF.name();
+        this.businessVersion += 1;
+        this.updatedAt = now;
+    }
+
+    public void markReadyForDischarge(
+            boolean dischargeNoteCompleted,
+            boolean followUpInstructionsPresent,
+            boolean prescriptionReviewed,
+            boolean labResultsReviewed,
+            boolean patientIdentityVerified,
+            Instant now
+    ) {
+        this.state = EncounterState.READY_FOR_DISCHARGE.name();
+        this.lastTransition = TransitionType.MARK_READY_FOR_DISCHARGE.name();
+        this.businessVersion += 1;
+        this.updatedAt = now;
+        this.dischargeNoteCompleted = dischargeNoteCompleted;
+        this.followUpInstructionsPresent = followUpInstructionsPresent;
+        this.prescriptionReviewed = prescriptionReviewed;
+        this.labResultsReviewed = labResultsReviewed;
+        this.patientIdentityVerified = patientIdentityVerified;
+        this.readyAt = now;
+    }
+
+    public void closeEncounter(String closureSummary, String finalDisposition, Instant now) {
+        this.state = EncounterState.CLOSED.name();
+        this.lastTransition = TransitionType.CLOSE_ENCOUNTER.name();
+        this.businessVersion += 1;
+        this.updatedAt = now;
+        this.closedAt = now;
+        this.closureSummary = closureSummary;
+        this.finalDisposition = finalDisposition;
     }
 }
