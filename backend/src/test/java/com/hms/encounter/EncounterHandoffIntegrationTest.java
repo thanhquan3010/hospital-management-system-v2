@@ -264,6 +264,171 @@ class EncounterHandoffIntegrationTest {
     }
 
     @Test
+    void acceptHandoffSucceedsExactlyAtTimeoutBoundary() throws Exception {
+        Instant requestedAt = Instant.parse("2026-03-09T00:55:00Z");
+        Instant timeoutAt = Instant.parse("2026-03-09T01:00:00Z");
+        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2");
+        insertOpenHandoffAcceptanceTask(handoffId);
+
+        String acceptBody = """
+                {
+                  "expectedVersion": 7,
+                  "acceptedAt": "2031-03-09T00:20:00Z",
+                  "comment": "Accepted at timeout boundary",
+                  "actorContext": {
+                    "actorId": "usr-nurse-2",
+                    "role": "NURSE",
+                    "departmentId": "dep-ward"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-boundary")
+                        .header("Idempotency-Key", "idem-handoff-boundary")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("ACCEPT_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("TREATMENT_IN_PROGRESS"))
+                .andExpect(jsonPath("$.encounterVersion").value(8));
+
+        Integer acceptedEvents = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from audit_event_ledger
+                where encounter_id = ?
+                  and event_type = 'HandoffAccepted'
+                """,
+                Integer.class,
+                encounterId.toString()
+        );
+        assertThat(acceptedEvents).isEqualTo(1);
+
+        Integer openHandoffTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'HANDOFF_ACCEPTANCE'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(openHandoffTasks).isEqualTo(0);
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("TREATMENT_IN_PROGRESS"))
+                .andExpect(jsonPath("$.handoff.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.handoff.acceptedAt").value("2026-03-09T01:00:00Z"));
+    }
+
+    @Test
+    void acceptHandoffRejectsExpiredPendingHandoff() throws Exception {
+        Instant requestedAt = Instant.parse("2026-03-09T00:54:00Z");
+        Instant timeoutAt = Instant.parse("2026-03-09T00:59:00Z");
+        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2");
+        insertOpenHandoffAcceptanceTask(handoffId);
+
+        String acceptBody = """
+                {
+                  "expectedVersion": 7,
+                  "acceptedAt": "2031-03-09T00:20:00Z",
+                  "comment": "Late acceptance",
+                  "actorContext": {
+                    "actorId": "usr-nurse-2",
+                    "role": "NURSE",
+                    "departmentId": "dep-ward"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-expired")
+                        .header("Idempotency-Key", "idem-handoff-expired")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("HANDOFF_EXPIRED"));
+
+        Integer acceptedEvents = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from audit_event_ledger
+                where encounter_id = ?
+                  and event_type = 'HandoffAccepted'
+                """,
+                Integer.class,
+                encounterId.toString()
+        );
+        assertThat(acceptedEvents).isEqualTo(0);
+
+        Integer openHandoffTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'HANDOFF_ACCEPTANCE'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(openHandoffTasks).isEqualTo(1);
+
+        EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
+        assertThat(encounter.getState()).isEqualTo("HANDOFF_PENDING");
+        String handoffStatus = jdbcTemplate.queryForObject(
+                "select status from handoffs where handoff_id = ?",
+                String.class,
+                handoffId
+        );
+        Instant acceptedAt = jdbcTemplate.queryForObject(
+                "select accepted_at from handoffs where handoff_id = ?",
+                Instant.class,
+                handoffId
+        );
+        assertThat(handoffStatus).isEqualTo("PENDING");
+        assertThat(acceptedAt).isNull();
+    }
+
+    @Test
+    void acceptHandoffRejectsNonPendingHandoffStatus() throws Exception {
+        UUID handoffId = prepareAcceptedHandoff(
+                Instant.parse("2026-03-09T00:55:00Z"),
+                Instant.parse("2026-03-09T01:00:00Z"),
+                Instant.parse("2026-03-09T00:58:00Z"),
+                "usr-nurse-2"
+        );
+
+        String acceptBody = """
+                {
+                  "expectedVersion": 7,
+                  "acceptedAt": "2031-03-09T00:20:00Z",
+                  "comment": "Second acceptance attempt",
+                  "actorContext": {
+                    "actorId": "usr-nurse-2",
+                    "role": "NURSE",
+                    "departmentId": "dep-ward"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-not-pending")
+                        .header("Idempotency-Key", "idem-handoff-not-pending")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("HANDOFF_NOT_PENDING"));
+    }
+
+    @Test
     void dischargeReadyAndCloseCoverBlockedThenSuccessfulTailFlow() throws Exception {
         UUID blockerTaskId = UUID.randomUUID();
         jdbcTemplate.update(
@@ -467,6 +632,98 @@ class EncounterHandoffIntegrationTest {
                         .header("Idempotency-Key", "idem-close-foreign")
                         .header("If-Match", "\"7\""))
                 .andExpect(status().isForbidden());
+    }
+
+    private UUID preparePendingHandoff(Instant requestedAt, Instant timeoutAt, String targetUserId) {
+        EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
+        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", null, "NURSE", requestedAt);
+        encounterRepository.save(encounter);
+
+        UUID handoffId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into handoffs (
+                    handoff_id, encounter_id, target_role, target_user_id, urgency, clinical_summary,
+                    open_order_ids, pending_task_ids, blockers, requested_at, timeout_at,
+                    accepted_at, accepted_by, accept_comment, status
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                handoffId,
+                encounterId,
+                "NURSE",
+                targetUserId,
+                "HIGH",
+                "Patient stabilized and ready for ward follow-up.",
+                null,
+                null,
+                null,
+                requestedAt,
+                timeoutAt,
+                null,
+                null,
+                null,
+                "PENDING"
+        );
+        return handoffId;
+    }
+
+    private UUID prepareAcceptedHandoff(Instant requestedAt, Instant timeoutAt, Instant acceptedAt, String targetUserId) {
+        EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
+        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", null, "NURSE", requestedAt);
+        encounterRepository.save(encounter);
+
+        UUID handoffId = UUID.randomUUID();
+        jdbcTemplate.update(
+                """
+                insert into handoffs (
+                    handoff_id, encounter_id, target_role, target_user_id, urgency, clinical_summary,
+                    open_order_ids, pending_task_ids, blockers, requested_at, timeout_at,
+                    accepted_at, accepted_by, accept_comment, status
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                handoffId,
+                encounterId,
+                "NURSE",
+                targetUserId,
+                "HIGH",
+                "Patient stabilized and ready for ward follow-up.",
+                null,
+                null,
+                null,
+                requestedAt,
+                timeoutAt,
+                acceptedAt,
+                targetUserId,
+                "Accepted before test setup",
+                "ACCEPTED"
+        );
+        return handoffId;
+    }
+
+    private void insertOpenHandoffAcceptanceTask(UUID handoffId) {
+        jdbcTemplate.update(
+                """
+                insert into tasks (
+                    id, encounter_id, handoff_id, type, status, priority, assignee_role, assignee_user_id,
+                    title, description, gate_ids, blocking_codes, dedupe_key, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                UUID.randomUUID(),
+                encounterId,
+                handoffId,
+                "HANDOFF_ACCEPTANCE",
+                "OPEN",
+                "HIGH",
+                "NURSE",
+                "usr-nurse-2",
+                "Accept clinical handoff",
+                "Patient stabilized and ready for ward follow-up.",
+                null,
+                null,
+                "manual-handoff-task|" + handoffId,
+                Instant.parse("2026-03-09T00:56:00Z"),
+                Instant.parse("2026-03-09T00:56:00Z")
+        );
     }
 
     @TestConfiguration
