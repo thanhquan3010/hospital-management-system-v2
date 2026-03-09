@@ -1,5 +1,6 @@
 package com.hms.encounter.api;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,6 +20,7 @@ import com.hms.encounter.application.EncounterQueryService;
 import com.hms.shared.api.ApiException;
 import com.hms.shared.api.CollectionResponse;
 import com.hms.shared.api.CommandResult;
+import com.hms.shared.api.FieldViolation;
 import com.hms.shared.api.StaffRole;
 import com.hms.shared.application.IdempotencyService;
 import com.hms.shared.infrastructure.config.CorrelationIdFilter;
@@ -141,6 +143,7 @@ public class EncounterController {
             @RequestHeader("If-Match") String ifMatch
     ) {
         validateExpectedVersion(ifMatch, request.expectedVersion());
+        validateRequestHandoffRequest(request);
         return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/handoffs", idempotencyKey,
                 () -> encounterCommandService.requestHandoff(encounterId, request, correlationId));
     }
@@ -155,6 +158,7 @@ public class EncounterController {
             @RequestHeader("If-Match") String ifMatch
     ) {
         validateExpectedVersion(ifMatch, request.expectedVersion());
+        validateAcceptHandoffRequest(request);
         return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/handoffs/" + handoffId + "/accept", idempotencyKey,
                 () -> encounterCommandService.acceptHandoff(encounterId, handoffId, request, correlationId));
     }
@@ -219,6 +223,68 @@ public class EncounterController {
         if (headerVersion != expectedVersion) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VERSION_HEADER_MISMATCH", "If-Match must equal expectedVersion.");
         }
+    }
+
+    private void validateRequestHandoffRequest(RequestHandoffRequest request) {
+        List<FieldViolation> violations = new ArrayList<>();
+        boolean hasTargetUserId = hasText(request.targetUserId());
+
+        validateOptionalText(request.targetUserId(), "targetUserId", violations);
+        validateOptionalText(request.targetDepartmentId(), "targetDepartmentId", violations);
+        validateOptionalTextList(request.openOrderIds(), "openOrderIds", violations);
+        validateOptionalTextList(request.pendingTaskIds(), "pendingTaskIds", violations);
+        validateOptionalTextList(request.blockers(), "blockers", violations);
+
+        if (hasTargetUserId && request.targetDepartmentId() != null) {
+            violations.add(new FieldViolation(
+                    "targetDepartmentId",
+                    "targetDepartmentId must be omitted when targetUserId is provided."
+            ));
+        }
+
+        throwValidationFailed(violations);
+    }
+
+    private void validateAcceptHandoffRequest(AcceptHandoffRequest request) {
+        List<FieldViolation> violations = new ArrayList<>();
+        validateOptionalText(request.comment(), "comment", violations);
+        throwValidationFailed(violations);
+    }
+
+    private void validateOptionalText(String value, String fieldName, List<FieldViolation> violations) {
+        if (value != null && !hasText(value)) {
+            violations.add(new FieldViolation(fieldName, fieldName + " must not be blank."));
+        }
+    }
+
+    private void validateOptionalTextList(List<String> values, String fieldName, List<FieldViolation> violations) {
+        if (values == null) {
+            return;
+        }
+        for (int index = 0; index < values.size(); index++) {
+            if (!hasText(values.get(index))) {
+                violations.add(new FieldViolation(
+                        fieldName + "[" + index + "]",
+                        fieldName + "[" + index + "] must not be blank."
+                ));
+            }
+        }
+    }
+
+    private void throwValidationFailed(List<FieldViolation> violations) {
+        if (!violations.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "VALIDATION_FAILED",
+                    "Request body is invalid.",
+                    violations,
+                    null
+            );
+        }
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     @FunctionalInterface

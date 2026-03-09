@@ -1,6 +1,8 @@
 package com.hms.encounter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -377,13 +379,100 @@ class EncounterHandoffIntegrationTest {
     }
 
     @Test
-    void userTargetedHandoffVisibilityRemainsUnchangedAcrossDepartments() throws Exception {
+    void requestHandoffRejectsUserTargetWithUnexpectedDepartmentHint() throws Exception {
         String requestBody = """
                 {
                   "expectedVersion": 6,
                   "targetRole": "NURSE",
                   "targetUserId": "usr-nurse-2",
                   "targetDepartmentId": "dep-ward",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1"],
+                  "pendingTaskIds": ["tsk-1"],
+                  "blockers": ["awaiting bed assignment"],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-user-validation")
+                        .header("Idempotency-Key", "idem-handoff-user-validation")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[*].field", hasItem("targetDepartmentId")))
+                .andExpect(jsonPath("$.fieldErrors[0].message")
+                        .value("targetDepartmentId must be omitted when targetUserId is provided."));
+
+        Integer handoffCount = jdbcTemplate.queryForObject(
+                "select count(*) from handoffs where encounter_id = ?",
+                Integer.class,
+                encounterId
+        );
+        assertThat(handoffCount).isEqualTo(0);
+    }
+
+    @Test
+    void requestHandoffRejectsBlankOptionalValuesAndListEntries() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "targetDepartmentId": "   ",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1", "   "],
+                  "pendingTaskIds": [""],
+                  "blockers": ["awaiting bed assignment", "  "],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-blank-validation")
+                        .header("Idempotency-Key", "idem-handoff-blank-validation")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[*].field", containsInAnyOrder(
+                        "targetDepartmentId",
+                        "openOrderIds[1]",
+                        "pendingTaskIds[0]",
+                        "blockers[1]"
+                )));
+
+        Integer handoffCount = jdbcTemplate.queryForObject(
+                "select count(*) from handoffs where encounter_id = ?",
+                Integer.class,
+                encounterId
+        );
+        assertThat(handoffCount).isEqualTo(0);
+    }
+
+    @Test
+    void userTargetedHandoffVisibilityRemainsUnchangedAcrossDepartments() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "targetUserId": "usr-nurse-2",
                   "urgency": "HIGH",
                   "reason": "shift transfer",
                   "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
@@ -602,6 +691,47 @@ class EncounterHandoffIntegrationTest {
                         .header("If-Match", "\"7\""))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errorCode").value("HANDOFF_NOT_PENDING"));
+    }
+
+    @Test
+    void acceptHandoffRejectsBlankComment() throws Exception {
+        UUID handoffId = preparePendingHandoff(
+                Instant.parse("2026-03-09T00:55:00Z"),
+                Instant.parse("2026-03-09T01:00:00Z"),
+                "usr-nurse-2",
+                null
+        );
+        insertOpenHandoffAcceptanceTask(handoffId);
+
+        String acceptBody = """
+                {
+                  "expectedVersion": 7,
+                  "acceptedAt": "2031-03-09T00:20:00Z",
+                  "comment": "   ",
+                  "actorContext": {
+                    "actorId": "usr-nurse-2",
+                    "role": "NURSE",
+                    "departmentId": "dep-ward"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs/{handoffId}/accept", encounterId, handoffId)
+                        .contentType("application/json")
+                        .content(acceptBody)
+                        .header("X-Correlation-Id", "corr-handoff-comment-validation")
+                        .header("Idempotency-Key", "idem-handoff-comment-validation")
+                        .header("If-Match", "\"7\""))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors[*].field", hasItem("comment")));
+
+        String handoffStatus = jdbcTemplate.queryForObject(
+                "select status from handoffs where handoff_id = ?",
+                String.class,
+                handoffId
+        );
+        assertThat(handoffStatus).isEqualTo("PENDING");
     }
 
     @Test
