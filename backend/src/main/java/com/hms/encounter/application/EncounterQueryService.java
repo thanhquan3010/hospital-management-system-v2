@@ -34,7 +34,7 @@ public class EncounterQueryService {
                 """
                 select encounter_id, patient_id, patient_name, hospital_number, state, archetype,
                        department_id, responsible_user_id, responsible_role, handoff_target_role,
-                       handoff_target_user_id, handoff_urgency, handoff_status, ready_at, updated_at
+                       handoff_target_user_id, handoff_target_department_id, handoff_urgency, handoff_status, ready_at, updated_at
                 from encounter_worklist
                 where (? is null or state = ?)
                   and (
@@ -43,7 +43,8 @@ public class EncounterQueryService {
                         (state = 'HANDOFF_PENDING' and (
                             (? is null or department_id = ?)
                             or (? is not null and handoff_target_user_id = ?)
-                            or (? is not null and handoff_target_user_id is null and handoff_target_role = ?)
+                            or (? is not null and handoff_target_user_id is null and handoff_target_role = ?
+                                and (handoff_target_department_id = ? or handoff_target_department_id is null))
                         ))
                   )
                 order by updated_at desc
@@ -61,6 +62,7 @@ public class EncounterQueryService {
                         rs.getString("responsible_user_id"),
                         rs.getString("handoff_target_role"),
                         rs.getString("handoff_target_user_id"),
+                        rs.getString("handoff_target_department_id"),
                         rs.getString("handoff_urgency"),
                         rs.getString("handoff_status"),
                         "NORMAL",
@@ -76,7 +78,8 @@ public class EncounterQueryService {
                 actorId,
                 actorId,
                 roleName,
-                roleName
+                roleName,
+                departmentId
         );
         return new CollectionResponse<>(items, java.time.Instant.now());
     }
@@ -88,7 +91,7 @@ public class EncounterQueryService {
                 select encounter_id, patient_id, patient_name, hospital_number, state, archetype,
                        department_id, responsible_user_id, responsible_role, reason, encounter_version,
                        opened_at, updated_at, handoff_id, handoff_target_role, handoff_target_user_id,
-                       handoff_urgency, handoff_status, handoff_clinical_summary, handoff_requested_at,
+                       handoff_target_department_id, handoff_urgency, handoff_status, handoff_clinical_summary, handoff_requested_at,
                        handoff_timeout_at, handoff_accepted_at, handoff_accepted_by,
                        discharge_note_completed, follow_up_instructions_present, prescription_reviewed,
                        lab_results_reviewed, patient_identity_verified, ready_at, closed_at,
@@ -115,6 +118,7 @@ public class EncounterQueryService {
                                 rs.getObject("handoff_id"),
                                 rs.getString("handoff_target_role"),
                                 rs.getString("handoff_target_user_id"),
+                                rs.getString("handoff_target_department_id"),
                                 rs.getString("handoff_urgency"),
                                 rs.getString("handoff_clinical_summary"),
                                 rs.getString("handoff_status"),
@@ -212,6 +216,7 @@ public class EncounterQueryService {
             Object handoffId,
             String targetRole,
             String targetUserId,
+            String targetDepartmentId,
             String urgency,
             String clinicalSummary,
             String status,
@@ -228,6 +233,7 @@ public class EncounterQueryService {
                 handoffId.toString(),
                 targetRole,
                 targetUserId,
+                targetDepartmentId,
                 urgency,
                 clinicalSummary,
                 status,

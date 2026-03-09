@@ -133,6 +133,7 @@ class EncounterCommandServiceTest {
                         6L,
                         StaffRole.NURSE,
                         "usr-nurse-2",
+                        null,
                         HandoffUrgency.HIGH,
                         "shift transfer",
                         "Patient stabilized after treatment.",
@@ -162,11 +163,55 @@ class EncounterCommandServiceTest {
         assertThat(handoff.getRequestedAt()).isEqualTo(Instant.parse("2026-03-09T00:42:00Z"));
         assertThat(handoff.getTimeoutAt()).isEqualTo(Instant.parse("2026-03-09T00:47:00Z"));
         assertThat(savedEncounter.getHandoffRequestedAt()).isEqualTo(Instant.parse("2026-03-09T00:42:00Z"));
+        assertThat(handoff.getTargetDepartmentId()).isNull();
         assertThat(event.payload()).containsEntry("targetRole", StaffRole.NURSE.name());
         assertThat(event.payload()).containsEntry("targetUserId", "usr-nurse-2");
         assertThat(event.payload()).containsEntry("clinicalSummary", "Patient stabilized after treatment.");
         assertThat(event.payload()).containsEntry("requestedAt", "2026-03-09T00:42:00Z");
         assertThat(event.payload()).containsEntry("timeoutAt", "2026-03-09T00:47:00Z");
+        assertThat(event.payload()).doesNotContainKey("targetDepartmentId");
+    }
+
+    @Test
+    void requestQueueOwnedHandoffPersistsTargetDepartmentInHandoffAndEvent() {
+        setServiceClock("2026-03-09T00:42:00Z");
+        UUID encounterId = UUID.randomUUID();
+        when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
+                encounter(encounterId, EncounterState.TREATMENT_IN_PROGRESS, StaffRole.DOCTOR, "usr-doc-1", 6)
+        ));
+        when(handoffRepository.findByEncounterIdAndStatus(encounterId, HandoffStatus.PENDING.name())).thenReturn(Optional.empty());
+        when(encounterRepository.save(any(EncounterEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.requestHandoff(
+                encounterId,
+                new RequestHandoffRequest(
+                        6L,
+                        StaffRole.NURSE,
+                        null,
+                        "dep-ward",
+                        HandoffUrgency.HIGH,
+                        "shift transfer",
+                        "Patient stabilized after treatment.",
+                        List.of("ord-1"),
+                        List.of("tsk-1"),
+                        List.of(),
+                        Instant.parse("2030-03-09T00:15:00Z"),
+                        new ActorContext("usr-doc-1", StaffRole.DOCTOR, "dep-er")
+                ),
+                "corr-2b"
+        );
+
+        ArgumentCaptor<DomainEvent> eventCaptor = ArgumentCaptor.forClass(DomainEvent.class);
+        ArgumentCaptor<HandoffEntity> handoffCaptor = ArgumentCaptor.forClass(HandoffEntity.class);
+        ArgumentCaptor<EncounterEntity> encounterCaptor = ArgumentCaptor.forClass(EncounterEntity.class);
+        verify(domainEventPublisher).publish(eventCaptor.capture());
+        verify(handoffRepository).save(handoffCaptor.capture());
+        verify(encounterRepository).save(encounterCaptor.capture());
+
+        assertThat(handoffCaptor.getValue().getTargetDepartmentId()).isEqualTo("dep-ward");
+        assertThat(encounterCaptor.getValue().getHandoffTargetDepartmentId()).isEqualTo("dep-ward");
+        assertThat(eventCaptor.getValue().payload()).containsEntry("targetDepartmentId", "dep-ward");
+        assertThat(eventCaptor.getValue().payload()).doesNotContainKey("targetUserId");
     }
 
     @Test
@@ -184,6 +229,7 @@ class EncounterCommandServiceTest {
                         6L,
                         StaffRole.NURSE,
                         "usr-nurse-2",
+                        null,
                         HandoffUrgency.HIGH,
                         "shift transfer",
                         "Clinical summary",
@@ -207,7 +253,7 @@ class EncounterCommandServiceTest {
                 encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
         ));
         when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
-                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2")));
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2", null)));
         when(encounterRepository.save(any(EncounterEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CommandResult result = service.acceptHandoff(
@@ -241,6 +287,57 @@ class EncounterCommandServiceTest {
     }
 
     @Test
+    void acceptQueueOwnedHandoffRejectsDepartmentMismatch() {
+        UUID encounterId = UUID.randomUUID();
+        UUID handoffId = UUID.randomUUID();
+        when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
+                encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
+        ));
+        when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, null, "dep-ward")));
+
+        assertThatThrownBy(() -> service.acceptHandoff(
+                encounterId,
+                handoffId,
+                new AcceptHandoffRequest(
+                        7L,
+                        Instant.parse("2026-03-09T00:20:00Z"),
+                        null,
+                        new ActorContext("usr-nurse-2", StaffRole.NURSE, "dep-icu")
+                ),
+                "corr-4b"
+        )).isInstanceOf(ApiException.class)
+                .hasMessageContaining("receiving handoff department");
+    }
+
+    @Test
+    void acceptUserTargetedHandoffIgnoresDepartmentMismatch() {
+        UUID encounterId = UUID.randomUUID();
+        UUID handoffId = UUID.randomUUID();
+        when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
+                encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
+        ));
+        when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2", "dep-ward")));
+        when(encounterRepository.save(any(EncounterEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CommandResult result = service.acceptHandoff(
+                encounterId,
+                handoffId,
+                new AcceptHandoffRequest(
+                        7L,
+                        Instant.parse("2026-03-09T00:20:00Z"),
+                        null,
+                        new ActorContext("usr-nurse-2", StaffRole.NURSE, "dep-icu")
+                ),
+                "corr-4c"
+        );
+
+        assertThat(result.toState()).isEqualTo(EncounterState.TREATMENT_IN_PROGRESS.name());
+        verify(handoffRepository).save(any(HandoffEntity.class));
+    }
+
+    @Test
     void acceptHandoffRejectsActorMismatch() {
         UUID encounterId = UUID.randomUUID();
         UUID handoffId = UUID.randomUUID();
@@ -248,7 +345,7 @@ class EncounterCommandServiceTest {
                 encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
         ));
         when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
-                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2")));
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2", null)));
 
         assertThatThrownBy(() -> service.acceptHandoff(
                 encounterId,
@@ -273,7 +370,7 @@ class EncounterCommandServiceTest {
                 encounter(encounterId, EncounterState.HANDOFF_PENDING, StaffRole.DOCTOR, "usr-doc-1", 7)
         ));
         when(handoffRepository.findByHandoffIdAndEncounterId(handoffId, encounterId))
-                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2")));
+                .thenReturn(Optional.of(pendingHandoff(encounterId, handoffId, StaffRole.NURSE, "usr-nurse-2", null)));
 
         assertThatThrownBy(() -> service.acceptHandoff(
                 encounterId,
@@ -590,15 +687,22 @@ class EncounterCommandServiceTest {
     }
 
     private HandoffEntity pendingHandoff(UUID encounterId, StaffRole targetRole, String targetUserId) {
-        return pendingHandoff(encounterId, UUID.randomUUID(), targetRole, targetUserId);
+        return pendingHandoff(encounterId, UUID.randomUUID(), targetRole, targetUserId, null);
     }
 
-    private HandoffEntity pendingHandoff(UUID encounterId, UUID handoffId, StaffRole targetRole, String targetUserId) {
+    private HandoffEntity pendingHandoff(
+            UUID encounterId,
+            UUID handoffId,
+            StaffRole targetRole,
+            String targetUserId,
+            String targetDepartmentId
+    ) {
         return new HandoffEntity(
                 handoffId,
                 encounterId,
                 targetRole.name(),
                 targetUserId,
+                targetDepartmentId,
                 HandoffUrgency.HIGH.name(),
                 "Clinical summary",
                 null,
@@ -619,6 +723,7 @@ class EncounterCommandServiceTest {
                 encounterId,
                 StaffRole.NURSE.name(),
                 "usr-nurse-2",
+                null,
                 HandoffUrgency.HIGH.name(),
                 "Clinical summary",
                 null,

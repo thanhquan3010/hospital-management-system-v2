@@ -264,10 +264,178 @@ class EncounterHandoffIntegrationTest {
     }
 
     @Test
+    void queueOwnedHandoffWorklistRemainsVisibleToSenderAndScopedToTargetDepartment() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "targetDepartmentId": "dep-ward",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1"],
+                  "pendingTaskIds": ["tsk-1"],
+                  "blockers": [],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-queue-1")
+                        .header("Idempotency-Key", "idem-handoff-queue-1")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("REQUEST_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-er")
+                        .param("actorId", "usr-doc-1")
+                        .param("role", "DOCTOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.items[0].handoffTargetRole").value("NURSE"))
+                .andExpect(jsonPath("$.items[0].handoffTargetDepartmentId").value("dep-ward"));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-icu")
+                        .param("actorId", "usr-nurse-9")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-ward")
+                        .param("actorId", "usr-nurse-9")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.items[0].handoffTargetRole").value("NURSE"))
+                .andExpect(jsonPath("$.items[0].handoffTargetDepartmentId").value("dep-ward"));
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handoff.targetRole").value("NURSE"))
+                .andExpect(jsonPath("$.handoff.targetDepartmentId").value("dep-ward"));
+    }
+
+    @Test
+    void queueOwnedHandoffWithoutTargetDepartmentFallsBackToRoleVisibility() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1"],
+                  "pendingTaskIds": ["tsk-1"],
+                  "blockers": [],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-queue-2")
+                        .header("Idempotency-Key", "idem-handoff-queue-2")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("REQUEST_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-icu")
+                        .param("actorId", "usr-nurse-9")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.items[0].handoffTargetRole").value("NURSE"))
+                .andExpect(jsonPath("$.items[0].handoffTargetDepartmentId").isEmpty());
+    }
+
+    @Test
+    void userTargetedHandoffVisibilityRemainsUnchangedAcrossDepartments() throws Exception {
+        String requestBody = """
+                {
+                  "expectedVersion": 6,
+                  "targetRole": "NURSE",
+                  "targetUserId": "usr-nurse-2",
+                  "targetDepartmentId": "dep-ward",
+                  "urgency": "HIGH",
+                  "reason": "shift transfer",
+                  "clinicalSummary": "Patient stabilized and ready for ward follow-up.",
+                  "openOrderIds": ["ord-1"],
+                  "pendingTaskIds": ["tsk-1"],
+                  "blockers": [],
+                  "requestedAt": "2030-03-09T00:15:00Z",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/handoffs", encounterId)
+                        .contentType("application/json")
+                        .content(requestBody)
+                        .header("X-Correlation-Id", "corr-handoff-user-1")
+                        .header("Idempotency-Key", "idem-handoff-user-1")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("REQUEST_HANDOFF"))
+                .andExpect(jsonPath("$.toState").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-icu")
+                        .param("actorId", "usr-nurse-2")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].state").value("HANDOFF_PENDING"))
+                .andExpect(jsonPath("$.items[0].handoffTargetUserId").value("usr-nurse-2"));
+
+        mockMvc.perform(get("/api/v1/encounters/worklist")
+                        .param("departmentId", "dep-ward")
+                        .param("actorId", "usr-nurse-9")
+                        .param("role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handoff.targetUserId").value("usr-nurse-2"))
+                .andExpect(jsonPath("$.handoff.targetDepartmentId").isEmpty());
+
+        String persistedTargetDepartmentId = jdbcTemplate.queryForObject(
+                "select target_department_id from handoffs where encounter_id = ?",
+                String.class,
+                encounterId
+        );
+        assertThat(persistedTargetDepartmentId).isNull();
+    }
+
+    @Test
     void acceptHandoffSucceedsExactlyAtTimeoutBoundary() throws Exception {
         Instant requestedAt = Instant.parse("2026-03-09T00:55:00Z");
         Instant timeoutAt = Instant.parse("2026-03-09T01:00:00Z");
-        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2");
+        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2", null);
         insertOpenHandoffAcceptanceTask(handoffId);
 
         String acceptBody = """
@@ -330,7 +498,7 @@ class EncounterHandoffIntegrationTest {
     void acceptHandoffRejectsExpiredPendingHandoff() throws Exception {
         Instant requestedAt = Instant.parse("2026-03-09T00:54:00Z");
         Instant timeoutAt = Instant.parse("2026-03-09T00:59:00Z");
-        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2");
+        UUID handoffId = preparePendingHandoff(requestedAt, timeoutAt, "usr-nurse-2", null);
         insertOpenHandoffAcceptanceTask(handoffId);
 
         String acceptBody = """
@@ -402,7 +570,8 @@ class EncounterHandoffIntegrationTest {
                 Instant.parse("2026-03-09T00:55:00Z"),
                 Instant.parse("2026-03-09T01:00:00Z"),
                 Instant.parse("2026-03-09T00:58:00Z"),
-                "usr-nurse-2"
+                "usr-nurse-2",
+                null
         );
 
         String acceptBody = """
@@ -699,24 +868,25 @@ class EncounterHandoffIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
-    private UUID preparePendingHandoff(Instant requestedAt, Instant timeoutAt, String targetUserId) {
+    private UUID preparePendingHandoff(Instant requestedAt, Instant timeoutAt, String targetUserId, String targetDepartmentId) {
         EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
-        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", null, "NURSE", requestedAt);
+        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", targetDepartmentId, "NURSE", requestedAt);
         encounterRepository.save(encounter);
 
         UUID handoffId = UUID.randomUUID();
         jdbcTemplate.update(
                 """
                 insert into handoffs (
-                    handoff_id, encounter_id, target_role, target_user_id, urgency, clinical_summary,
+                    handoff_id, encounter_id, target_role, target_user_id, target_department_id, urgency, clinical_summary,
                     open_order_ids, pending_task_ids, blockers, requested_at, timeout_at,
                     accepted_at, accepted_by, accept_comment, status
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 handoffId,
                 encounterId,
                 "NURSE",
                 targetUserId,
+                targetDepartmentId,
                 "HIGH",
                 "Patient stabilized and ready for ward follow-up.",
                 null,
@@ -732,24 +902,31 @@ class EncounterHandoffIntegrationTest {
         return handoffId;
     }
 
-    private UUID prepareAcceptedHandoff(Instant requestedAt, Instant timeoutAt, Instant acceptedAt, String targetUserId) {
+    private UUID prepareAcceptedHandoff(
+            Instant requestedAt,
+            Instant timeoutAt,
+            Instant acceptedAt,
+            String targetUserId,
+            String targetDepartmentId
+    ) {
         EncounterEntity encounter = encounterRepository.findById(encounterId).orElseThrow();
-        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", null, "NURSE", requestedAt);
+        encounter.requestHandoff("Patient stabilized and ready for ward follow-up.", targetDepartmentId, "NURSE", requestedAt);
         encounterRepository.save(encounter);
 
         UUID handoffId = UUID.randomUUID();
         jdbcTemplate.update(
                 """
                 insert into handoffs (
-                    handoff_id, encounter_id, target_role, target_user_id, urgency, clinical_summary,
+                    handoff_id, encounter_id, target_role, target_user_id, target_department_id, urgency, clinical_summary,
                     open_order_ids, pending_task_ids, blockers, requested_at, timeout_at,
                     accepted_at, accepted_by, accept_comment, status
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 handoffId,
                 encounterId,
                 "NURSE",
                 targetUserId,
+                targetDepartmentId,
                 "HIGH",
                 "Patient stabilized and ready for ward follow-up.",
                 null,

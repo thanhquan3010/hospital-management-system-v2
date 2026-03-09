@@ -24,6 +24,9 @@ public class HandoffEntity {
     @Column(name = "target_user_id")
     private String targetUserId;
 
+    @Column(name = "target_department_id")
+    private String targetDepartmentId;
+
     @Column(name = "urgency", nullable = false)
     private String urgency;
 
@@ -65,6 +68,7 @@ public class HandoffEntity {
             UUID encounterId,
             String targetRole,
             String targetUserId,
+            String targetDepartmentId,
             String urgency,
             String clinicalSummary,
             String openOrderIds,
@@ -81,6 +85,7 @@ public class HandoffEntity {
         this.encounterId = encounterId;
         this.targetRole = targetRole;
         this.targetUserId = targetUserId;
+        this.targetDepartmentId = targetDepartmentId;
         this.urgency = urgency;
         this.clinicalSummary = clinicalSummary;
         this.openOrderIds = openOrderIds;
@@ -108,6 +113,10 @@ public class HandoffEntity {
 
     public String getTargetUserId() {
         return targetUserId;
+    }
+
+    public String getTargetDepartmentId() {
+        return targetDepartmentId;
     }
 
     public String getUrgency() {

@@ -184,12 +184,15 @@ public class EncounterCommandService {
         Instant requestedAt = clock.instant();
         Instant timeoutAt = calculateTimeout(encounter.getArchetype(), requestedAt);
         UUID handoffId = UUID.randomUUID();
+        String targetUserId = normalizeOptional(request.targetUserId());
+        String targetDepartmentId = targetUserId == null ? normalizeOptional(request.targetDepartmentId()) : null;
 
         HandoffEntity handoff = new HandoffEntity(
                 handoffId,
                 encounterId,
                 request.targetRole().name(),
-                normalizeOptional(request.targetUserId()),
+                targetUserId,
+                targetDepartmentId,
                 request.urgency().name(),
                 request.clinicalSummary(),
                 serializeList(request.openOrderIds()),
@@ -202,7 +205,7 @@ public class EncounterCommandService {
                 null,
                 HandoffStatus.PENDING.name()
         );
-        encounter.requestHandoff(request.clinicalSummary(), null, request.targetRole().name(), requestedAt);
+        encounter.requestHandoff(request.clinicalSummary(), targetDepartmentId, request.targetRole().name(), requestedAt);
 
         handoffRepository.save(handoff);
         encounterRepository.save(encounter);
@@ -218,8 +221,11 @@ public class EncounterCommandService {
         payload.put("timeoutAt", timeoutAt.toString());
         payload.put("clinicalSummary", request.clinicalSummary());
         payload.put("reason", request.reason());
-        if (normalizeOptional(request.targetUserId()) != null) {
-            payload.put("targetUserId", normalizeOptional(request.targetUserId()));
+        if (targetUserId != null) {
+            payload.put("targetUserId", targetUserId);
+        }
+        if (targetDepartmentId != null) {
+            payload.put("targetDepartmentId", targetDepartmentId);
         }
         if (request.openOrderIds() != null && !request.openOrderIds().isEmpty()) {
             payload.put("openOrderIds", request.openOrderIds());
@@ -573,11 +579,21 @@ public class EncounterCommandService {
                     "Actor role " + actorContext.role() + " does not match the receiving handoff role."
             );
         }
-        if (handoff.getTargetUserId() != null && !handoff.getTargetUserId().equals(actorContext.actorId())) {
+        if (handoff.getTargetUserId() != null) {
+            if (!handoff.getTargetUserId().equals(actorContext.actorId())) {
+                throw new ApiException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_TRANSITION",
+                        "Actor " + actorContext.actorId() + " is not the designated receiving clinician."
+                );
+            }
+            return;
+        }
+        if (handoff.getTargetDepartmentId() != null && !handoff.getTargetDepartmentId().equals(actorContext.departmentId())) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "FORBIDDEN_TRANSITION",
-                    "Actor " + actorContext.actorId() + " is not the designated receiving clinician."
+                    "Actor department " + actorContext.departmentId() + " does not match the receiving handoff department."
             );
         }
     }

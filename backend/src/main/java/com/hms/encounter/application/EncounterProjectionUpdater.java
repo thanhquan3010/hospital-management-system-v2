@@ -83,8 +83,8 @@ public class EncounterProjectionUpdater {
                 update encounter_worklist
                 set patient_id = ?, patient_name = ?, hospital_number = ?, state = ?, archetype = ?,
                     department_id = ?, responsible_user_id = ?, responsible_role = ?, updated_at = ?,
-                    handoff_id = ?, handoff_target_role = ?, handoff_target_user_id = ?, handoff_urgency = ?,
-                    handoff_status = ?, ready_at = ?
+                    handoff_id = ?, handoff_target_role = ?, handoff_target_user_id = ?, handoff_target_department_id = ?,
+                    handoff_urgency = ?, handoff_status = ?, ready_at = ?
                 where encounter_id = ?
                 """,
                 encounter.getPatientId(),
@@ -99,6 +99,7 @@ public class EncounterProjectionUpdater {
                 worklistHandoff == null ? null : worklistHandoff.getHandoffId(),
                 worklistHandoff == null ? null : worklistHandoff.getTargetRole(),
                 worklistHandoff == null ? null : worklistHandoff.getTargetUserId(),
+                worklistHandoff == null ? null : worklistHandoff.getTargetDepartmentId(),
                 worklistHandoff == null ? null : worklistHandoff.getUrgency(),
                 worklistHandoff == null ? null : worklistHandoff.getStatus(),
                 encounter.getReadyAt(),
@@ -110,8 +111,9 @@ public class EncounterProjectionUpdater {
                     insert into encounter_worklist (
                         encounter_id, patient_id, patient_name, hospital_number, state, archetype,
                         department_id, responsible_user_id, responsible_role, updated_at,
-                        handoff_id, handoff_target_role, handoff_target_user_id, handoff_urgency, handoff_status, ready_at
-                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        handoff_id, handoff_target_role, handoff_target_user_id, handoff_target_department_id,
+                        handoff_urgency, handoff_status, ready_at
+                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     encounter.getId(),
                     encounter.getPatientId(),
@@ -126,6 +128,7 @@ public class EncounterProjectionUpdater {
                     worklistHandoff == null ? null : worklistHandoff.getHandoffId(),
                     worklistHandoff == null ? null : worklistHandoff.getTargetRole(),
                     worklistHandoff == null ? null : worklistHandoff.getTargetUserId(),
+                    worklistHandoff == null ? null : worklistHandoff.getTargetDepartmentId(),
                     worklistHandoff == null ? null : worklistHandoff.getUrgency(),
                     worklistHandoff == null ? null : worklistHandoff.getStatus(),
                     encounter.getReadyAt()
@@ -167,7 +170,7 @@ public class EncounterProjectionUpdater {
                 encounter.getOpenedAt(),
                 encounter.getUpdatedAt(),
                 handoff == null ? null : handoff.getClinicalSummary(),
-                null,
+                handoff == null ? null : handoff.getTargetDepartmentId(),
                 handoff == null ? null : handoff.getTargetRole(),
                 handoff == null ? null : handoff.getRequestedAt(),
                 handoff == null ? null : handoff.getHandoffId(),
@@ -219,7 +222,7 @@ public class EncounterProjectionUpdater {
                     encounter.getOpenedAt(),
                     encounter.getUpdatedAt(),
                     handoff == null ? null : handoff.getClinicalSummary(),
-                    null,
+                    handoff == null ? null : handoff.getTargetDepartmentId(),
                     handoff == null ? null : handoff.getTargetRole(),
                     handoff == null ? null : handoff.getRequestedAt(),
                     handoff == null ? null : handoff.getHandoffId(),
