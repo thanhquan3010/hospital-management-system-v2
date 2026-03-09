@@ -35,6 +35,7 @@ import com.hms.shared.api.StaffRole;
 import com.hms.shared.application.DomainEventPublisher;
 import com.hms.shared.domain.event.DomainEvent;
 import com.hms.tasks.domain.TaskEntity;
+import com.hms.tasks.domain.TaskType;
 import com.hms.tasks.domain.TaskStatus;
 import com.hms.tasks.infrastructure.TaskRepository;
 
@@ -343,8 +344,12 @@ public class EncounterCommandService {
             ));
         });
 
-        List<TaskEntity> openTasks = taskRepository.findByEncounterIdAndStatusOrderByCreatedAtDesc(encounterId, TaskStatus.OPEN.name());
-        if (!openTasks.isEmpty()) {
+        List<TaskEntity> openDischargeBlockerTasks = taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        );
+        if (!openDischargeBlockerTasks.isEmpty()) {
             gateIds.add("GATE-NO-BLOCKING-TASKS");
             blockingReasons.add(new BlockingReason(
                     "OPEN_BLOCKING_TASKS",
@@ -356,7 +361,7 @@ public class EncounterCommandService {
 
         String fromState = encounter.getState();
         if (!blockingReasons.isEmpty()) {
-            List<String> blockingTaskIds = openTasks.stream().map(task -> task.getId().toString()).toList();
+            List<String> blockingTaskIds = openDischargeBlockerTasks.stream().map(task -> task.getId().toString()).toList();
             List<String> blockingCodes = blockingReasons.stream().map(BlockingReason::code).toList();
             DomainEvent blockedEvent = event(
                     "DischargeBlocked",

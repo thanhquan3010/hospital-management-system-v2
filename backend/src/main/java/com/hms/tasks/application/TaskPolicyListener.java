@@ -131,7 +131,7 @@ public class TaskPolicyListener {
     }
 
     private void completeDischargeBlockerTasks(DomainEvent domainEvent) {
-        taskRepository.findByEncounterIdAndTypeAndStatus(
+        taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
                         UUID.fromString(domainEvent.encounterId()),
                         TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
                         TaskStatus.OPEN.name()

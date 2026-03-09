@@ -429,6 +429,71 @@ class EncounterHandoffIntegrationTest {
     }
 
     @Test
+    void handoffAcceptanceTasksDoNotBlockDischargeReadiness() throws Exception {
+        insertOpenHandoffAcceptanceTask(UUID.randomUUID());
+
+        String dischargeBody = """
+                {
+                  "expectedVersion": 6,
+                  "dischargeNoteCompleted": true,
+                  "followUpInstructionsPresent": true,
+                  "prescriptionReviewed": true,
+                  "labResultsReviewed": true,
+                  "patientIdentityVerified": true,
+                  "reason": "all discharge criteria met",
+                  "actorContext": {
+                    "actorId": "usr-doc-1",
+                    "role": "DOCTOR",
+                    "departmentId": "dep-er"
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/encounters/{encounterId}/discharge-ready", encounterId)
+                        .contentType("application/json")
+                        .content(dischargeBody)
+                        .header("X-Correlation-Id", "corr-discharge-handoff-task")
+                        .header("Idempotency-Key", "idem-discharge-handoff-task")
+                        .header("If-Match", "\"6\""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transitionType").value("MARK_READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.outcome").value("APPLIED"))
+                .andExpect(jsonPath("$.toState").value("READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.encounterVersion").value(7));
+
+        Integer openHandoffTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'HANDOFF_ACCEPTANCE'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(openHandoffTasks).isEqualTo(1);
+
+        Integer dischargeBlockerTasks = jdbcTemplate.queryForObject(
+                """
+                select count(*)
+                from tasks
+                where encounter_id = ?
+                  and type = 'DISCHARGE_BLOCKER_RESOLUTION'
+                  and status = 'OPEN'
+                """,
+                Integer.class,
+                encounterId
+        );
+        assertThat(dischargeBlockerTasks).isEqualTo(0);
+
+        mockMvc.perform(get("/api/v1/encounters/{encounterId}", encounterId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY_FOR_DISCHARGE"))
+                .andExpect(jsonPath("$.tasks[0].type").value("HANDOFF_ACCEPTANCE"));
+    }
+
+    @Test
     void dischargeReadyAndCloseCoverBlockedThenSuccessfulTailFlow() throws Exception {
         UUID blockerTaskId = UUID.randomUUID();
         jdbcTemplate.update(

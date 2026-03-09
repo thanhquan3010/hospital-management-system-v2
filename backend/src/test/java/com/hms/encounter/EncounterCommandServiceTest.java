@@ -324,7 +324,11 @@ class EncounterCommandServiceTest {
                 encounter(encounterId, EncounterState.TREATMENT_IN_PROGRESS, StaffRole.DOCTOR, "usr-doc-2", 8)
         ));
         when(handoffRepository.findByEncounterIdAndStatus(encounterId, HandoffStatus.PENDING.name())).thenReturn(Optional.empty());
-        when(taskRepository.findByEncounterIdAndStatusOrderByCreatedAtDesc(encounterId, TaskStatus.OPEN.name())).thenReturn(List.of());
+        when(taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        )).thenReturn(List.of());
         when(encounterRepository.save(any(EncounterEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CommandResult result = service.markReadyForDischarge(
@@ -345,6 +349,44 @@ class EncounterCommandServiceTest {
         assertThat(result.outcome()).isEqualTo(CommandOutcome.APPLIED);
         assertThat(result.toState()).isEqualTo(EncounterState.READY_FOR_DISCHARGE.name());
         verify(domainEventPublisher).publish(any());
+    }
+
+    @Test
+    void markReadyForDischargeIgnoresUnrelatedOpenTasks() {
+        UUID encounterId = UUID.randomUUID();
+        when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
+                encounter(encounterId, EncounterState.TREATMENT_IN_PROGRESS, StaffRole.DOCTOR, "usr-doc-2", 8)
+        ));
+        when(handoffRepository.findByEncounterIdAndStatus(encounterId, HandoffStatus.PENDING.name())).thenReturn(Optional.empty());
+        when(taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        )).thenReturn(List.of());
+        when(encounterRepository.save(any(EncounterEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CommandResult result = service.markReadyForDischarge(
+                encounterId,
+                new MarkReadyForDischargeRequest(
+                        8L,
+                        true,
+                        true,
+                        true,
+                        true,
+                        true,
+                        "ready despite unrelated tasks",
+                        new ActorContext("usr-doc-2", StaffRole.DOCTOR, "dep-ward")
+                ),
+                "corr-7a"
+        );
+
+        assertThat(result.outcome()).isEqualTo(CommandOutcome.APPLIED);
+        verify(taskRepository).findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        );
+        verify(taskRepository, never()).findByEncounterIdAndStatusOrderByCreatedAtDesc(encounterId, TaskStatus.OPEN.name());
     }
 
     @Test
@@ -379,7 +421,11 @@ class EncounterCommandServiceTest {
         ));
         when(handoffRepository.findByEncounterIdAndStatus(encounterId, HandoffStatus.PENDING.name()))
                 .thenReturn(Optional.of(pendingHandoff(encounterId, StaffRole.NURSE, null)));
-        when(taskRepository.findByEncounterIdAndStatusOrderByCreatedAtDesc(encounterId, TaskStatus.OPEN.name())).thenReturn(List.of());
+        when(taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        )).thenReturn(List.of());
 
         CommandResult result = service.markReadyForDischarge(
                 encounterId,
@@ -402,14 +448,17 @@ class EncounterCommandServiceTest {
     }
 
     @Test
-    void markReadyForDischargeBlocksWhenOpenTasksRemain() {
+    void markReadyForDischargeBlocksWhenOpenDischargeBlockerTasksRemain() {
         UUID encounterId = UUID.randomUUID();
         when(encounterRepository.findById(encounterId)).thenReturn(Optional.of(
                 encounter(encounterId, EncounterState.TREATMENT_IN_PROGRESS, StaffRole.DOCTOR, "usr-doc-2", 8)
         ));
         when(handoffRepository.findByEncounterIdAndStatus(encounterId, HandoffStatus.PENDING.name())).thenReturn(Optional.empty());
-        when(taskRepository.findByEncounterIdAndStatusOrderByCreatedAtDesc(encounterId, TaskStatus.OPEN.name()))
-                .thenReturn(List.of(openTask(encounterId)));
+        when(taskRepository.findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(
+                encounterId,
+                TaskType.DISCHARGE_BLOCKER_RESOLUTION.name(),
+                TaskStatus.OPEN.name()
+        )).thenReturn(List.of(openDischargeBlockerTask(encounterId)));
 
         CommandResult result = service.markReadyForDischarge(
                 encounterId,
@@ -584,7 +633,7 @@ class EncounterCommandServiceTest {
         );
     }
 
-    private TaskEntity openTask(UUID encounterId) {
+    private TaskEntity openDischargeBlockerTask(UUID encounterId) {
         return new TaskEntity(
                 UUID.randomUUID(),
                 encounterId,

@@ -16,4 +16,6 @@ public interface TaskRepository extends JpaRepository<TaskEntity, UUID> {
     List<TaskEntity> findByEncounterIdAndStatusOrderByCreatedAtDesc(UUID encounterId, String status);
 
     List<TaskEntity> findByEncounterIdAndTypeAndStatus(UUID encounterId, String type, String status);
+
+    List<TaskEntity> findByEncounterIdAndTypeAndStatusOrderByCreatedAtDesc(UUID encounterId, String type, String status);
 }
