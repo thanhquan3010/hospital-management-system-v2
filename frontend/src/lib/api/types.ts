@@ -1,6 +1,8 @@
 export type StaffRole = 'RECEPTIONIST' | 'NURSE' | 'DOCTOR'
 export type PatientGender = 'MALE' | 'FEMALE' | 'OTHER'
 export type OperationalMode = 'NORMAL' | 'DEGRADED'
+export type HandoffUrgency = 'ROUTINE' | 'HIGH' | 'CRITICAL'
+export type HandoffStatus = 'PENDING' | 'ACCEPTED' | 'WITHDRAWN' | 'EXPIRED'
 
 export type EncounterState =
   | 'REGISTERED'
@@ -93,6 +95,48 @@ export interface TimelineEvent {
   actorRole: StaffRole | 'SYSTEM'
 }
 
+export interface EncounterHandoff {
+  handoffId: string
+  targetRole: StaffRole
+  targetUserId?: string | null
+  targetDepartmentId?: string | null
+  urgency: HandoffUrgency
+  clinicalSummary: string
+  openOrderIds: string[]
+  pendingTaskIds: string[]
+  blockers: string[]
+  status: HandoffStatus
+  requestedAt: string
+  timeoutAt?: string | null
+  acceptedAt?: string | null
+  acceptedBy?: string | null
+  acceptComment?: string | null
+}
+
+export interface EncounterDischarge {
+  dischargeNoteCompleted: boolean
+  followUpInstructionsPresent: boolean
+  prescriptionReviewed: boolean
+  labResultsReviewed: boolean
+  patientIdentityVerified: boolean
+  readyAt?: string | null
+  closedAt?: string | null
+  closureSummary?: string | null
+  finalDisposition?: string | null
+}
+
+export interface TaskSummary {
+  id: string
+  type: string
+  status: string
+  priority: string
+  assigneeRole?: string | null
+  assigneeUserId?: string | null
+  title: string
+  description: string
+  createdAt: string
+}
+
 export interface EncounterWorklistItem {
   id: string
   patientId: string
@@ -111,6 +155,9 @@ export interface EncounterDetail extends EncounterWorklistItem {
   version: number
   openedAt: string
   reason: string
+  handoff?: EncounterHandoff | null
+  discharge?: EncounterDischarge | null
+  tasks: TaskSummary[]
   timeline: TimelineEvent[]
 }
 

@@ -40,7 +40,8 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -157,6 +158,7 @@ button {
 
 .field-stack input,
 .field-stack select,
+.field-stack textarea,
 .inline-form input,
 .inline-form select {
   width: 100%;
@@ -164,6 +166,11 @@ button {
   border: 1px solid rgba(20, 33, 61, 0.12);
   border-radius: 0.9rem;
   background: rgba(255, 255, 255, 0.92);
+}
+
+.field-stack textarea {
+  resize: vertical;
+  min-height: 120px;
 }
 
 .workstation-card {
