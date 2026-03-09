@@ -6,15 +6,20 @@ import java.util.UUID;
 import jakarta.validation.Valid;
 
 import com.hms.encounter.api.EncounterApiModels.ActivateOrdersRequest;
+import com.hms.encounter.api.EncounterApiModels.AcceptHandoffRequest;
+import com.hms.encounter.api.EncounterApiModels.CloseEncounterRequest;
 import com.hms.encounter.api.EncounterApiModels.EncounterDetailResponse;
 import com.hms.encounter.api.EncounterApiModels.EncounterWorklistItem;
+import com.hms.encounter.api.EncounterApiModels.MarkReadyForDischargeRequest;
 import com.hms.encounter.api.EncounterApiModels.OpenEncounterRequest;
+import com.hms.encounter.api.EncounterApiModels.RequestHandoffRequest;
 import com.hms.encounter.api.EncounterApiModels.TransitionRequest;
 import com.hms.encounter.application.EncounterCommandService;
 import com.hms.encounter.application.EncounterQueryService;
 import com.hms.shared.api.ApiException;
 import com.hms.shared.api.CollectionResponse;
 import com.hms.shared.api.CommandResult;
+import com.hms.shared.api.StaffRole;
 import com.hms.shared.application.IdempotencyService;
 import com.hms.shared.infrastructure.config.CorrelationIdFilter;
 
@@ -127,12 +132,67 @@ public class EncounterController {
                 () -> encounterCommandService.startTreatment(encounterId, request, correlationId));
     }
 
+    @PostMapping("/{encounterId}/handoffs")
+    public CommandResult requestHandoff(
+            @PathVariable UUID encounterId,
+            @Valid @RequestBody RequestHandoffRequest request,
+            @RequestHeader(CorrelationIdFilter.HEADER_NAME) String correlationId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader("If-Match") String ifMatch
+    ) {
+        validateExpectedVersion(ifMatch, request.expectedVersion());
+        return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/handoffs", idempotencyKey,
+                () -> encounterCommandService.requestHandoff(encounterId, request, correlationId));
+    }
+
+    @PostMapping("/{encounterId}/handoffs/{handoffId}/accept")
+    public CommandResult acceptHandoff(
+            @PathVariable UUID encounterId,
+            @PathVariable UUID handoffId,
+            @Valid @RequestBody AcceptHandoffRequest request,
+            @RequestHeader(CorrelationIdFilter.HEADER_NAME) String correlationId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader("If-Match") String ifMatch
+    ) {
+        validateExpectedVersion(ifMatch, request.expectedVersion());
+        return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/handoffs/" + handoffId + "/accept", idempotencyKey,
+                () -> encounterCommandService.acceptHandoff(encounterId, handoffId, request, correlationId));
+    }
+
+    @PostMapping("/{encounterId}/discharge-ready")
+    public CommandResult markReadyForDischarge(
+            @PathVariable UUID encounterId,
+            @Valid @RequestBody MarkReadyForDischargeRequest request,
+            @RequestHeader(CorrelationIdFilter.HEADER_NAME) String correlationId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader("If-Match") String ifMatch
+    ) {
+        validateExpectedVersion(ifMatch, request.expectedVersion());
+        return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/discharge-ready", idempotencyKey,
+                () -> encounterCommandService.markReadyForDischarge(encounterId, request, correlationId));
+    }
+
+    @PostMapping("/{encounterId}/close")
+    public CommandResult closeEncounter(
+            @PathVariable UUID encounterId,
+            @Valid @RequestBody CloseEncounterRequest request,
+            @RequestHeader(CorrelationIdFilter.HEADER_NAME) String correlationId,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader("If-Match") String ifMatch
+    ) {
+        validateExpectedVersion(ifMatch, request.expectedVersion());
+        return cacheableTransition("POST:/api/v1/encounters/" + encounterId + "/close", idempotencyKey,
+                () -> encounterCommandService.closeEncounter(encounterId, request, correlationId));
+    }
+
     @GetMapping("/worklist")
     public CollectionResponse<EncounterWorklistItem> listWorklist(
             @RequestParam(required = false) String state,
-            @RequestParam(required = false) String departmentId
+            @RequestParam(required = false) String departmentId,
+            @RequestParam(required = false) String actorId,
+            @RequestParam(required = false) StaffRole role
     ) {
-        return encounterQueryService.listWorklist(state, departmentId);
+        return encounterQueryService.listWorklist(state, departmentId, actorId, role);
     }
 
     @GetMapping("/{encounterId}")
